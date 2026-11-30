@@ -5,10 +5,19 @@ from functools import reduce
 
 import numpy as np
 from threeML.io.plotting.data_residual_plot import ResidualPlot
+from threeML.plugins.DispersionSpectrumLike import DispersionSpectrumLike
+from threeML.utils.spectrum.integration_functions import (
+    riemann_integral_edges,
+    riemann_integral_values,
+    simpson_integral_edges,
+    simpson_integral_values,
+    trapz_integral_edges,
+    trapz_integral_values,
+)
 
 from pyspi.utils.cluster_fit_core import extract_pointing_info
-from pyspi.utils.single_group_utils import logLcore
 from pyspi.utils.livedets import get_live_dets_pointing
+from pyspi.utils.single_group_utils import logLcore
 from pyspi.utils.spi_disp import SPIPointingPlugin
 
 log = logging.getLogger(__name__)
@@ -70,7 +79,7 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
 
         # TODO: !!!
         self._nuisance_parameters = {}
-        self._model_integrate_method = "simpson"
+        self._model_integrate_method = "trapz"  # that one works for sure
         self._source_name = None
 
         self._has_contiguous_energies: bool = np.all(
@@ -102,23 +111,10 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
 
     def set_model(self, likelihoodmodel):
         self._like_model = likelihoodmodel
-        if hasattr(self, "_get_diff_flux_and_integral"):
-            _, integral = self._get_diff_flux_and_integral(
-                self._like_model, integrate_method=self._model_integrate_method
-            )
-
-            self._integral_flux = integral
-        else:
-            pass
-
         for bs in self._binned_spec_with_disp_list:
             bs.set_model(likelihoodmodel)
 
     def set_model_integrate_method(self, method: str):
-        """Change the integrate method for the model integration :param method:
-
-        (str) which method should be used (simpson or trapz)
-        """
         if method not in ["simpson", "trapz", "riemann"]:
             raise RuntimeError(
                 "Only simpson, trapz and riemann are valid intergate methods."
@@ -129,11 +125,6 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
 
         # if like_model already set, upadte the integral function
         if self._like_model is not None:
-            _, integral = self._get_diff_flux_and_integral(
-                self._like_model, integrate_method=method
-            )
-
-            self._integral_flux = integral
             for b in self._binned_spec_with_disp_list:
                 b.response.set_function(self._integral_flux)
 
@@ -149,7 +140,7 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
 
     def get_model(self, precalc_fluxes=None):
         if precalc_fluxes is None:
-
+            # Do that over all the ssurces
             precalc_fluxes = self._integral_flux()
 
         models = np.empty((self._len_dets, self._len_pointings, self._len_echans))
@@ -266,3 +257,99 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
 
     def rebin_on_background(self, *args, **kwargs):
         raise NotImplementedError("This function is not yet implemented")
+
+    def _differential_flux(self, energies, likelihood_model=None):
+        # will have to temp fix this while not available in 3ML
+
+        if likelihood_model is None:
+            likelihood_model = self._like_model
+        if self._source_name is None:
+            if not hasattr(self, "_n_sources"):
+                self._n_sources_ = likelihood_model.get_number_of_point_sources()
+            if not hasattr(self, "_positions"):
+                self._positions = np.empty((self._n_sources_, 2), dtype=float)
+
+            fluxes = np.empty((self._n_sources_, len(energies)), dtype=float)
+            self._positions = np.empty((self._n_sources_, 2), dtype=float)
+
+            for i in range(self._n_sources_):
+                fluxes[i] = likelihood_model.get_point_source_fluxes(
+                    i, energies, tag=self._tag, stokes=self._stokes
+                )
+                self._positions[i] = np.array(
+                    likelihood_model.get_point_source_position(i)
+                )
+
+            return fluxes
+
+        else:
+            if not hasattr(self, "_n_sources"):
+                self._n_sources = 1
+
+            fluxes = np.empty((1, len(energies)), dtype=float)
+            if not hasattr(self, "_positions"):
+                self._positions = np.empty((self._n_sources_, 2), dtype=float)
+
+            fluxes[0] = likelihood_model.sources[self._source_name](
+                energies, tag=self._tag, stokes=self._stokes
+            )
+            self._positions[0] = np.array(likelihood_model.get_point_source_position(i))
+
+            return fluxes
+
+    def _integral_flux(self, *args, **kwargs):
+        # will have to temp fix this while not available in 3ML
+        # We will always have predefined energies here
+        # TODO: check if all integration methods work
+
+        if self._model_integrate_method not in ["simpson", "trapz", "riemann"]:
+            log.error("Only simpson, trapz and riemann are valid integral_methods.")
+            raise RuntimeError()
+
+        if self._model_integrate_method == "simpson":
+            if self._has_contiguous_energies:
+                e_edges = np.array(self._predefined_energies)
+                return simpson_integral_edges(
+                    e_edges, diff_flux_method=self._differential_flux
+                )
+
+            else:
+                return simpson_integral_values(
+                    args[0], args[1], diff_flux_method=self._differential_flux
+                )
+
+        elif self._model_integrate_method == "trapz":
+            if self._has_contiguous_energies:
+                e_edges = np.array(self._predefined_energies)
+                return trapz_integral_edges(
+                    e_edges, diff_flux_method=self._differential_flux
+                )
+
+            else:
+                return trapz_integral_values(
+                    args[0], args[1], diff_flux_method=self._differential_flux
+                )
+
+        elif self._model_integrate_method == "riemann":
+
+            if self._has_contiguous_energies:
+
+                e_edges = np.array(self._predefined_energies)
+                return riemann_integral_edges(
+                    e_edges, diff_flux_method=self._differential_flux
+                )
+
+            else:
+                return riemann_integral_values(
+                    args[0], args[1], diff_flux_method=self._differential_flux
+                )
+
+    def assign_to_source(self, source_name):
+        if self._like_model is not None:
+            assert source_name in self._like_model.sources
+        for b in self._binned_spec_with_disp_list:
+            b.assign_to_source(source_name)
+
+    @property
+    def integral_flux(self):
+        return self._integral_flux
