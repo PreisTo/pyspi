@@ -76,14 +76,28 @@ class SPIPointingPlugin(DispersionSpectrumLike):
     def get_log_like(self):
         raise RuntimeError("You must not use singular SPI pointings")
 
+    @property
+    def positions(self):
+        return self._positions
+
+    @positions.setter
+    def positions(self, positions):
+        self._positions = positions
+
     def get_model(self, precalc_fluxes=None):
-
-        if self._free_position:
-            ra, dec = self._like_model.get_point_source_position(0)
-
-            self._response.set_location(ra, dec, cache=self._use_cache)
-
         return super().get_model(precalc_fluxes)
+
+    def _evaluate_model(self, precalc_fluxes):
+        """Evaluates the full model over all channels :return:"""
+        self._response.set_location(*self.positions[0])
+        res = self._response.convolve(precalc_fluxes=precalc_fluxes)
+
+        for i in range(len(precalc_fluxes) - 1):
+            self._response.set_location(*self.positions[i + 1])
+
+            res += self._response.convolve(precalc_fluxes=precalc_fluxes[i + 1])
+
+        return res
 
     def rebin_on_source(self, *args, **kwargs):
         raise NotImplementedError(
