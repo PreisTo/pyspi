@@ -25,7 +25,6 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         use_cache=False,
         **kwargs,
     ):
-        # TODO: check if we can reuse that from balrog
         self._free_position = free_position
         self._use_cache = use_cache
 
@@ -33,16 +32,6 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         super().__init__(name, data, background, verbose, **kwargs)
 
     def set_model(self, likelihoodModel):
-        """
-        Set the model and free the location parameters
-
-
-        :param likelihoodModel:
-        :return: None
-        """
-
-        # set the standard likelihood model
-
         assert (
             len(likelihoodModel.extended_sources) == 0
         ), "Can not use extended sources with pyspi yet"
@@ -63,16 +52,6 @@ class SPIPointingPlugin(DispersionSpectrumLike):
                     lower_bound=-90.0, upper_bound=90
                 )
 
-                ra = self._like_model.point_sources[key].position.ra.value
-                dec = self._like_model.point_sources[key].position.dec.value
-
-        else:
-            for key in self._like_model.point_sources:
-                ra = self._like_model.point_sources[key].position.ra.value
-                dec = self._like_model.point_sources[key].position.dec.value
-
-        self._response.set_location(ra, dec, cache=self._use_cache)
-
     def get_log_like(self):
         raise RuntimeError("You must not use singular SPI pointings")
 
@@ -84,11 +63,14 @@ class SPIPointingPlugin(DispersionSpectrumLike):
     def positions(self, positions):
         self._positions = positions
 
-    def get_model(self, precalc_fluxes=None):
+    def get_model(self, precalc_fluxes):
+        # precalc must never be empty ... not implemented currently
+        # needs to be calculated in the DispersionSpectrumSetLike
+
         return super().get_model(precalc_fluxes)
 
     def _evaluate_model(self, precalc_fluxes):
-        """Evaluates the full model over all channels :return:"""
+        # fold one source after the other and update the response
         self._response.set_location(*self.positions[0])
         res = self._response.convolve(precalc_fluxes=precalc_fluxes)
 
