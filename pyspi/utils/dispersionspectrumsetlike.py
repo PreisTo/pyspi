@@ -1,9 +1,9 @@
-from functools import reduce
 import logging
-import os
-import numpy as np
 import math
-from threeML.plugins.DispersionSpectrumLike import DispersionSpectrumLike
+import os
+from functools import reduce
+
+import numpy as np
 from threeML.io.plotting.data_residual_plot import ResidualPlot
 
 from pyspi.utils.cluster_fit_core import extract_pointing_info
