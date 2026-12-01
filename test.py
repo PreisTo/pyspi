@@ -1,17 +1,16 @@
 from datetime import datetime
 
 import numpy as np
-from threeML import DataList, BayesianAnalysis
-from astromodels.functions import Powerlaw, Uniform_prior, Log_uniform_prior
-from astromodels.sources import PointSource
 from astromodels.core.model import Model
+from astromodels.functions import Log_uniform_prior, Powerlaw, Uniform_prior
+from astromodels.sources import PointSource
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
+from threeML import BayesianAnalysis, DataList
 
 from pyspi.clustering.pointing import PointingClusters
 from pyspi.SPIClusterLike import SPIClusterLike
 from pyspi.utils.query import SelectData
-import matplotlib.pyplot as plt
 
 
 def no_rebinning(bins, counts, energy_range):
