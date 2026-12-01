@@ -1,13 +1,12 @@
 import logging
 import math
-import os
 from functools import reduce
 
 import numpy as np
 from threeML.io.plotting.data_residual_plot import ResidualPlot
 from threeML.plugins.DispersionSpectrumLike import DispersionSpectrumLike
 
-from pyspi.utils.cluster_fit_core import extract_pointing_info
+from pyspi.utils.data_builder.science_window import SPIPointingSpectrum
 from pyspi.utils.livedets import get_live_dets_pointing
 from pyspi.utils.single_group_utils import logLcore
 from pyspi.utils.spi_disp import SPIPointingPlugin
@@ -219,23 +218,13 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
         common_dets = reduce(np.intersect1d, dets)
         bs_dict = {}
         for pointing in pointing_list:
-            path = os.path.join(
-                os.environ.get("PYSPI", None),
-                "pointing_data",
-                pointing,
-            )
-
-            time_start, time_elapsed, energy_bins, counts_f = extract_pointing_info(
-                path, pointing, energy_bins=energy_bins
-            )
-            for i, d in enumerate(common_dets):
-                if str(d) not in bs_dict:
-                    bs_dict[str(d)] = {}
-                bs_dict[str(d)][pointing] = SPIPointingPlugin.from_data(
-                    time_start,
-                    time_elapsed[i],
-                    counts_f[i],
-                    energy_bins,
+            spectrum = SPIPointingSpectrum(pointing, energy_bins)
+            for d in common_dets:
+                bs_dict.setdefault(str(d), {})[pointing] = SPIPointingPlugin.from_data(
+                    spectrum.time_start,
+                    spectrum.livetimes[d],
+                    spectrum.counts[d],
+                    spectrum.ebounds,
                     mc_energies,
                     pointing_number=pointing,
                     det=d,

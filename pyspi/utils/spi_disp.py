@@ -1,11 +1,10 @@
 import logging
-import os
 
 import numpy as np
 from threeML import DispersionSpectrumLike
 from threeML.utils.spectrum.binned_spectrum import BinnedSpectrumWithDispersion
 
-from pyspi.utils.cluster_fit_core import extract_pointing_info
+from pyspi.utils.data_builder.science_window import SPIPointingSpectrum
 from pyspi.utils.function_utils import find_response_version
 from pyspi.utils.response.spi_drm import SPIDRM
 from pyspi.utils.response.spi_response import ResponseRMFGenerator
@@ -104,33 +103,16 @@ class SPIPointingPlugin(DispersionSpectrumLike):
     @classmethod
     def from_pointing_number(cls, pointing_number, det, energy_bins, mc_energies):
         # TODO: this only works for singles currently
-        path = os.path.join(
-            os.environ.get("PYSPI", None),
-            "pointing_data",
+        spectrum = SPIPointingSpectrum(pointing_number, energy_bins)
+        return cls.from_data(
+            spectrum.time_start,
+            spectrum.livetimes[det],
+            spectrum.counts[det],
+            spectrum.ebounds,
+            mc_energies,
             pointing_number,
+            det,
         )
-
-        time_start, time_elapsed, energy_bins, counts_f = extract_pointing_info(
-            path, pointing_number, energy_bins=energy_bins
-        )
-        version = find_response_version(time_start)
-        rsp_base = get_base_rsp(version)
-        rsp_gen = ResponseRMFGenerator.from_time(
-            time_start, det, energy_bins, mc_energies, rsp_base
-        )
-
-        rsp = SPIDRM(rsp_gen, 0, 0)
-
-        bsp = BinnedSpectrumWithDispersion(
-            counts=counts_f[det],
-            exposure=time_elapsed[det],
-            response=rsp,
-            is_poisson=True,
-            mission="INTEGRAL",
-            instrument=f"SPI{det}",
-            # tstart=datetime.strptime(time_start, "%y%m%d %H%M%S"),
-        )
-        return cls(name=f"SPIID{pointing_number}det{det}", data=bsp)
 
     @classmethod
     def from_data(

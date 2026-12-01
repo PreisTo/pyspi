@@ -1,15 +1,8 @@
 import math
-import os
-from datetime import datetime
 
-import astropy.time as at
 import numpy as np
-from astropy.io import fits
-from astropy.table import Table
 from numba import njit
 
-from pyspi.io.get_files import get_files
-from pyspi.utils.data_builder.science_window import SPISWFile
 from pyspi.utils.response.spi_drm import SPIDRM
 
 
@@ -126,108 +119,6 @@ def logLcore(
                     rate = t_elapsed[p_i][m_i][d_i] * (m[m_i, e_i] + b)
                     logL += counts[p_i][m_i][d_i, e_i] * math.log(rate + 1e-300) - rate
     return logL
-
-
-def extract_pointing_info(path, p_id, energy_bins=None):
-    # TODO: make a non all dets version
-    num_dets = 19
-    if os.path.exists(f"{path}/pointing.fits"):
-        with fits.open(f"{path}/pointing.fits") as file:
-            t = Table.read(file[1])
-            index = np.argwhere(t["PTID_ISOC"] == p_id[:8])
-            if len(index) < 1:
-                raise KeyError(f"{p_id} not found")
-            pointing_info = t[index[-1][0]]
-            t1 = at.Time(f"{pointing_info['TSTART'] + 2451544.5}", format="jd").datetime
-            time_start = datetime.strftime(t1, "%y%m%d %H%M%S")
-
-        with fits.open(f"{path}/dead_time.fits") as file:
-            t = Table.read(file[1])
-            time_elapsed = np.zeros(num_dets)
-            for i in range(num_dets):
-                for j in index:
-                    time_elapsed[i] += t["LIVETIME"][j[0] * 85 + i]
-
-        with fits.open(f"{path}/energy_boundaries.fits") as file:
-            t = Table.read(file[1])
-            energy_bins = np.append(t["E_MIN"], t["E_MAX"][-1])
-
-        with fits.open(f"{path}/evts_det_spec.fits") as file:
-            t = Table.read(file[1])
-            counts = np.zeros((num_dets, len(energy_bins) - 1))
-            for i in range(num_dets):
-                for j in index:
-                    counts[i, :] += t["COUNTS"][j[0] * 85 + i]
-        return time_start, time_elapsed, energy_bins, counts
-
-    oper_file = f"{path}/spi_oper.fits.gz"
-    if not os.path.exists(oper_file):
-        get_files(p_id, access="isla")
-
-    assert os.path.exists(oper_file), f"{oper_file} does not exist"
-
-    if os.path.exists(oper_file):
-        gti_path = None
-        for fname in ["sc_gti.fits.gz", "sc_gti.fits", "spi_gti.fits.gz"]:
-            candidate = f"{path}/{fname}"
-            if os.path.exists(candidate):
-                gti_path = candidate
-                break
-        if gti_path is None:
-            raise Exception(f"{p_id}: no GTI file found to get start time")
-
-        with fits.open(gti_path) as hdul:
-            tstart = tstop = None
-            for ext in hdul:
-                cols = getattr(ext, "columns", None)
-                if cols is not None and "START" in cols.names and len(ext.data) > 0:
-                    tstart = float(ext.data["START"][0])
-                    tstop = float(ext.data["STOP"][-1])
-                    break
-            if tstart is None:
-                raise Exception(f"{p_id}: no START/STOP rows in {gti_path}")
-
-        # TODO: remove this later!
-        if energy_bins is None:
-            energy_bins = np.geomspace(20, 600, 43)
-
-        assert energy_bins is not None, (
-            "When not using spimodfit data you need to provide the energy_bins"
-        )
-
-        t1 = at.Time(tstart + 2451544.5, format="jd").datetime
-        time_start = datetime.strftime(t1, "%y%m%d %H%M%S")
-        duration_seconds = (tstop - tstart) * 86400.0
-        time_elapsed = np.full(num_dets, duration_seconds)
-        counts = np.zeros((num_dets, len(energy_bins) - 1))
-
-        with fits.open(oper_file) as hdul:
-            for hdu_index in (1, 2):
-                if hdu_index >= len(hdul):
-                    continue
-                data = hdul[hdu_index].data
-                if data is None or "DETE" not in data.columns.names:
-                    continue
-                dete = np.array(data["DETE"])
-                energy = np.array(data["ENERGY"])
-                for d in range(num_dets):
-                    mask = dete == d
-                    if np.any(mask):
-                        hist, _ = np.histogram(energy[mask], bins=energy_bins)
-                        counts[d, :] += hist
-
-        return time_start, time_elapsed, energy_bins, counts
-
-    elif path is None:
-        raise NotImplementedError()
-        SPISWFile()
-
-    return (
-        None,
-        np.zeros(num_dets),
-        energy_bins,
-        np.zeros((num_dets, len(energy_bins) - 1)),
-    )
 
 
 def generate_resp_mat(rmfs, len_dets, len_ebs, len_emod, ra, dec):

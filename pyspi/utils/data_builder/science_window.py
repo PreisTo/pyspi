@@ -4,6 +4,7 @@ import os
 
 import numpy as np
 from astropy.io import fits
+from astropy.time import Time
 
 from pyspi.io.get_files import get_files
 from pyspi.io.package_data import get_path_of_external_data_dir
@@ -17,7 +18,163 @@ from pyspi.utils.livedets import double_names, get_live_dets, triple_names
 log = logging.getLogger(__name__)
 
 
-class SPISWFile:
+class _ScienceWindowFiles:
+    def _fetch_files(self):
+        """Get the data, either from AFS or from the ISLA archive."""
+        try:
+            get_files(self._pointing_id, access="afs")
+        except AssertionError:
+            log.info("AFS data access failed; trying the ISLA archive.")
+            get_files(self._pointing_id, access="isla")
+
+    def _get_pointing_data_path(self, filename):
+        return os.path.join(
+            get_path_of_external_data_dir(),
+            "pointing_data",
+            self._pointing_id,
+            filename,
+        )
+
+    @staticmethod
+    def _ob_time_ticks(ob_time):
+        # OB_TIME consists of four unsigned 16-bit words, most significant first.
+        return ob_time.astype(np.uint64) @ np.array(
+            [2**48, 2**32, 2**16, 1], dtype=np.uint64
+        )
+
+    def _read_deadtime_hk(self):
+        with fits.open(self._get_pointing_data_path("spi_science_hk.fits.gz")) as hdus:
+            counters = hdus["SPI.-SCHK-HRW"].data
+            deadtimes = np.array([counters[f"P__DF__CAFDT__L{i}"] for i in range(19)])
+            ob_time = self._ob_time_ticks(hdus["SPI.-SCHK-CNV"].data["OB_TIME"])
+        return deadtimes * 1e-7, ob_time
+
+    def _read_deadtime_bins(self, single_events=None):
+        """Return housekeeping bin edges in ISDC MJD and detector deadtimes."""
+        if single_events is None:
+            with fits.open(self._get_pointing_data_path("spi_oper.fits.gz")) as hdus:
+                return self._read_deadtime_bins(hdus["SPI.-OSGL-ALL"].data)
+
+        deadtimes, hk_ticks = self._read_deadtime_hk()
+        event_ticks = self._ob_time_ticks(single_events["OB_TIME"])
+        times = np.interp(hk_ticks, event_ticks, single_events["TIME"])
+        return np.append(times, times[-1] + 1 / 86400), deadtimes
+
+    @staticmethod
+    def _gti_intervals(table):
+        return table["START"].copy(), table["STOP"].copy()
+
+    @staticmethod
+    def _gti_mask(times, starts, stops):
+        mask = np.zeros(times.shape, dtype=bool)
+        for start, stop in zip(starts, stops):
+            mask |= (start <= times) & (times <= stop)
+        return mask
+
+
+class SPIPointingSpectrum(_ScienceWindowFiles):
+    """Counts and livetimes indexed by single-event detector number."""
+
+    def __init__(self, pointing_id, ebounds=None):
+        self._pointing_id = str(pointing_id)
+        if os.path.isfile(self._get_pointing_data_path("pointing.fits")):
+            self._read_spimodfit()
+        else:
+            self.ebounds = np.geomspace(20, 600, 43) if ebounds is None else ebounds
+            self._read_events()
+
+    def _read_spimodfit(self):
+        pointing = fits.getdata(self._get_pointing_data_path("pointing.fits"), 1)
+        indices = np.flatnonzero(pointing["PTID_ISOC"] == self._pointing_id[:8])
+        if not len(indices):
+            raise KeyError(f"{self._pointing_id} not found")
+
+        rows = indices[:, None] * 85 + np.arange(19)
+        deadtime = fits.getdata(self._get_pointing_data_path("dead_time.fits"), 1)
+        bounds = fits.getdata(self._get_pointing_data_path("energy_boundaries.fits"), 1)
+        spectra = fits.getdata(self._get_pointing_data_path("evts_det_spec.fits"), 1)
+        self.time_start = Time(pointing["TSTART"][indices[-1]] + 51544, format="mjd")
+        self.ebounds = np.append(bounds["E_MIN"], bounds["E_MAX"][-1])
+        self.livetimes = deadtime["LIVETIME"][rows].sum(axis=0, dtype=float)
+        self.counts = spectra["COUNTS"][rows].sum(axis=0, dtype=float)
+
+    def _read_pointing_gti(self, events):
+        for filename in ("spi_gti.fits.gz", "sc_gti.fits.gz", "sc_gti.fits"):
+            path = self._get_pointing_data_path(filename)
+            if not os.path.isfile(path):
+                continue
+            with fits.open(path) as hdus:
+                if filename == "spi_gti.fits.gz" and "GROUPING" in hdus:
+                    group = hdus["GROUPING"].data
+                    if "GTI_NAME" in group.names:
+                        merged = group[group["GTI_NAME"] == "MERGED"]
+                        if len(merged):
+                            member = merged[0]
+                            extension = (
+                                member["MEMBER_NAME"],
+                                member["MEMBER_VERSION"],
+                            )
+                            return self._gti_intervals(hdus[extension].data)
+                for hdu in hdus:
+                    columns = getattr(hdu, "columns", None)
+                    if (
+                        columns is not None
+                        and {"START", "STOP"} <= set(columns.names)
+                        and len(hdu.data)
+                    ):
+                        return self._gti_intervals(hdu.data)
+        if "SPI.-GNRL-GTI" in events:
+            return self._gti_intervals(events["SPI.-GNRL-GTI"].data)
+        raise ValueError(f"{self._pointing_id}: no good time intervals found")
+
+    def _read_events(self):
+        oper_path = self._get_pointing_data_path("spi_oper.fits.gz")
+        hk_path = self._get_pointing_data_path("spi_science_hk.fits.gz")
+        if not (os.path.isfile(oper_path) and os.path.isfile(hk_path)):
+            self._fetch_files()
+
+        with fits.open(oper_path) as hdus:
+            starts, stops = self._read_pointing_gti(hdus)
+            if not len(starts):
+                raise ValueError(f"{self._pointing_id}: no good time intervals found")
+            self.time_start = Time(starts.min() + 51544, format="mjd")
+            edges, deadtimes = self._read_deadtime_bins(hdus["SPI.-OSGL-ALL"].data)
+            self.counts = np.zeros((19, len(self.ebounds) - 1))
+            for name in ("SPI.-OSGL-ALL", "SPI.-OPSD-ALL"):
+                if name in hdus:
+                    events = hdus[name].data
+                    times = events["TIME"]
+                    good = self._gti_mask(times, starts, stops)
+                    good &= (edges[0] <= times) & (times <= edges[-1])
+                    self.counts += np.histogram2d(
+                        events["DETE"][good],
+                        events["ENERGY"][good],
+                        bins=(np.arange(20) - 0.5, self.ebounds),
+                    )[0]
+
+        # Make intervals disjoint so overlapping GTIs never add exposure twice.
+        order = starts.argsort()
+        starts = starts[order]
+        stops = np.maximum.accumulate(stops[order])
+        starts[1:] = np.maximum(starts[1:], stops[:-1])
+        overlap = np.minimum(edges[1:, None], stops) - np.maximum(
+            edges[:-1, None], starts
+        )
+        good_seconds = overlap.clip(min=0).sum(axis=1) * 86400
+
+        # Replace invalid housekeeping counters using nearby valid samples.
+        for deadtime in deadtimes:
+            valid = (0 <= deadtime) & (deadtime <= 1)
+            if not valid.all():
+                if not valid.any():
+                    raise ValueError(f"{self._pointing_id}: no valid deadtime samples")
+                deadtime[~valid] = np.interp(
+                    edges[:-1][~valid], edges[:-1][valid], deadtime[valid]
+                )
+        self.livetimes = (1 - deadtimes) @ good_seconds
+
+
+class SPISWFile(_ScienceWindowFiles):
     def __init__(self, det, pointing_id, ebounds):
         """
         Class to read in all the data needed from a SCW file
@@ -46,23 +203,6 @@ class SPISWFile:
         self._read_in_pointing_data(self._pointing_id)
         self._get_deadtime_info()
 
-    def _fetch_files(self):
-        """Get the data, either from afs or from ISLA archive."""
-        try:
-            get_files(self._pointing_id, access="afs")
-        except AssertionError:
-            print("AFS data access did not work. I will try the ISLA data archive.")
-            get_files(self._pointing_id, access="isla")
-
-    def _get_pointing_data_path(self, filename):
-        """Helper to build path to a pointing data file."""
-        return os.path.join(
-            get_path_of_external_data_dir(),
-            "pointing_data",
-            self._pointing_id,
-            filename,
-        )
-
     def _bin_energies(self):
         """
         Assign energy channel numbers to events and discard events
@@ -86,50 +226,6 @@ class SPISWFile:
                 " and is therefore not active."
                 " Please exclude this detector!"
             )
-
-    def _read_ob_time_and_isdc_time(self):
-        """
-        Read OB-Time and ISDC-MJD time from the spi_oper file.
-
-        :returns: (ob_time_data, time) arrays
-        """
-        with fits.open(self._get_pointing_data_path("spi_oper.fits.gz")) as hdu_oper:
-            ob_time = hdu_oper["SPI.-OSGL-ALL"].data["OB_TIME"]
-            time = hdu_oper["SPI.-OSGL-ALL"].data["TIME"]
-
-        ob_time_data = (
-            ob_time[:, 0] * 655363**3
-            + ob_time[:, 1] * 655362**2
-            + ob_time[:, 2] * 65536
-            + ob_time[:, 3]
-        )
-        return ob_time_data, time
-
-    def _read_deadtime_hk(self):
-        """
-        Read deadtime and OB-Time from the science housekeeping file.
-
-        :returns: (deadtimes shaped (19, n_bins), ob_time_hk)
-        """
-        deadtimes = np.array([])
-        with fits.open(
-            self._get_pointing_data_path("spi_science_hk.fits.gz")
-        ) as hdu_oper:
-            for i in range(19):
-                deadtimes = np.append(
-                    deadtimes, hdu_oper["SPI.-SCHK-HRW"].data[f"P__DF__CAFDT__L{i}"]
-                )
-            ob_time = hdu_oper["SPI.-SCHK-CNV"].data["OB_TIME"]
-
-        deadtimes = deadtimes.reshape(19, -1) * 100 * 10**-9
-
-        ob_time_hk = (
-            ob_time[:, 0] * 655363**3
-            + ob_time[:, 1] * 655362**2
-            + ob_time[:, 2] * 65536
-            + ob_time[:, 3]
-        )
-        return deadtimes, ob_time_hk
 
     def _read_in_pointing_data(self, pointing_id):
         """
@@ -211,12 +307,7 @@ class SPISWFile:
 
     def _get_deadtime_info(self):
         """Get the deadtime info from the hk file."""
-        ob_time_data, time = self._read_ob_time_and_isdc_time()
-        deadtimes, ob_time_hk = self._read_deadtime_hk()
-
-        times_hk = np.interp(ob_time_hk, ob_time_data, time)
-        times_hk = np.append(times_hk, times_hk[-1] + (1.0 / (24 * 3600)))
-
+        times_hk, deadtimes = self._read_deadtime_bins()
         self._deadtime_bin_edges = ISDC_MJD_to_cxcsec(times_hk) - self._norm_time
         self._deadtimes = deadtimes[self._det]
 
@@ -473,18 +564,13 @@ class SPISWFileGRB(SPISWFile):
 
     def _get_gti_info(self):
         with fits.open(self._get_pointing_data_path("spi_gti.fits.gz")) as hdu_oper:
-            self._gti_start = (
-                ISDC_MJD_to_cxcsec(hdu_oper[2].data["START"])
-                - self._GRB_ref_time_cxcsec
-            )
-            self._gti_stop = (
-                ISDC_MJD_to_cxcsec(hdu_oper[2].data["STOP"]) - self._GRB_ref_time_cxcsec
-            )
+            starts, stops = self._gti_intervals(hdu_oper[2].data)
+        self._gti_start = ISDC_MJD_to_cxcsec(starts) - self._GRB_ref_time_cxcsec
+        self._gti_stop = ISDC_MJD_to_cxcsec(stops) - self._GRB_ref_time_cxcsec
 
     def _get_deadtime_info(self):
         """Get the deadtime info from the hk file."""
-        ob_time_data, time = self._read_ob_time_and_isdc_time()
-        deadtimes, ob_time_hk = self._read_deadtime_hk()
+        times_hk, deadtimes = self._read_deadtime_bins()
 
         # Fix invalid deadtimes > 1
         for d in range(19):
@@ -496,9 +582,6 @@ class SPISWFileGRB(SPISWFile):
                     deadtimes[d, i] = val
 
         assert np.all(deadtimes < 1), "Deadtimes larger than 1 are not possible."
-
-        times_hk = np.interp(ob_time_hk, ob_time_data, time)
-        times_hk = np.append(times_hk, times_hk[-1] + (1.0 / (24 * 3600)))
 
         self._deadtime_bin_edges = (
             ISDC_MJD_to_cxcsec(times_hk) - self._GRB_ref_time_cxcsec
@@ -701,11 +784,7 @@ class SPISWFileGRB(SPISWFile):
         """
         Create a filter index for events falling outside of the GTI.
         """
-        filter_idx = np.zeros_like(self._times, dtype=bool)
-        for start, stop in zip(self._gti_start, self._gti_stop):
-            tmp_idx = np.logical_and(start <= self._times, self._times <= stop)
-            filter_idx = np.logical_or(filter_idx, tmp_idx)
-        self._filter_idx = filter_idx
+        self._filter_idx = self._gti_mask(self._times, self._gti_start, self._gti_stop)
 
     @property
     def gti_times(self):
