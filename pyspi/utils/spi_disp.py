@@ -22,12 +22,10 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         data,
         background=None,
         verbose=True,
-        use_cache=True,
         **kwargs,
     ):
-        self._use_cache = use_cache
         self._positions = None
-        self._free_positons = None
+        self._free_positions = None
 
         assert isinstance(data.response, SPIDRM), "Response is not a SPI response"
         super().__init__(name, data, background, verbose, **kwargs)
@@ -44,9 +42,9 @@ class SPIPointingPlugin(DispersionSpectrumLike):
                 self._like_model.point_sources[key].position.ra.free
                 or self._like_model.point_sources[key].position.dec.free
             ):
-                self._free_positons[i] = True
+                self._free_positions[i] = True
 
-        self._drm_cache = {i: None for i in np.argwhere(self._free_positons)}
+        self._drm_cache = {i: None for i in np.flatnonzero(~self._free_positions)}
 
     def get_log_like(self):
         raise RuntimeError("You must not use singular SPI pointings")
