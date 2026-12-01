@@ -301,51 +301,44 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
             return fluxes
 
     def _integral_flux(self, *args, **kwargs):
-        # will have to temp fix this while not available in 3ML
-        # We will always have predefined energies here
-        # TODO: check if all integration methods work
 
-        if self._model_integrate_method not in ["simpson", "trapz", "riemann"]:
-            log.error("Only simpson, trapz and riemann are valid integral_methods.")
-            raise RuntimeError()
+        method = self._model_integrate_method
 
-        if self._model_integrate_method == "simpson":
-            if self._has_contiguous_energies:
-                e_edges = np.array(self._predefined_energies)
-                return simpson_integral_edges(
-                    e_edges, diff_flux_method=self._differential_flux
-                )
+        if self._has_contiguous_energies:
+            e_edges = np.asarray(self._predefined_energies)
+            e_lo = e_edges[:-1]
+            e_hi = e_edges[1:]
+        else:
+            e_lo = np.asarray(args[0])
+            e_hi = np.asarray(args[1])
 
-            else:
-                return simpson_integral_values(
-                    args[0], args[1], diff_flux_method=self._differential_flux
-                )
+        widths = e_hi - e_lo
 
-        elif self._model_integrate_method == "trapz":
-            if self._has_contiguous_energies:
-                e_edges = np.array(self._predefined_energies)
-                return trapz_integral_edges(
-                    e_edges, diff_flux_method=self._differential_flux
-                )
+        if method == "riemann":
+            e_mid = 0.5 * (e_lo + e_hi)
+            return self._differential_flux(e_mid) * widths
 
-            else:
-                return trapz_integral_values(
-                    args[0], args[1], diff_flux_method=self._differential_flux
-                )
-
-        elif self._model_integrate_method == "riemann":
+        elif method in ("trapz", "simpson"):
 
             if self._has_contiguous_energies:
-
-                e_edges = np.array(self._predefined_energies)
-                return riemann_integral_edges(
-                    e_edges, diff_flux_method=self._differential_flux
-                )
-
+                fluxes = self._differential_flux(e_edges)
+                f_lo = fluxes[..., :-1]
+                f_hi = fluxes[..., 1:]
             else:
-                return riemann_integral_values(
-                    args[0], args[1], diff_flux_method=self._differential_flux
-                )
+                f_lo = self._differential_flux(e_lo)
+                f_hi = self._differential_flux(e_hi)
+
+            if method == "trapz":
+                return 0.5 * (f_lo + f_hi) * widths
+
+            elif method == "simpson":
+                e_mid = 0.5 * (e_lo + e_hi)
+                f_mid = self._differential_flux(e_mid)
+
+                return (f_lo + 4.0 * f_mid + f_hi) * widths / 6.0
+
+        else:
+            raise ValueError(f"Unknown integration method: {method}")
 
     def assign_to_source(self, source_name):
         if self._like_model is not None:
