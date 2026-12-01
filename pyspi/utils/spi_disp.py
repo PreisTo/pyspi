@@ -57,18 +57,18 @@ class SPIPointingPlugin(DispersionSpectrumLike):
     def positions(self, positions):
         self._positions = positions
 
-    def get_model(self, precalc_fluxes):
-        # precalc must never be empty ... not implemented currently
-        # needs to be calculated in the DispersionSpectrumSetLike
-        # no rebinner currently
+    def get_model(self, precalc_fluxes=None):
+        if precalc_fluxes is None:
+            precalc_fluxes = self._integral_flux()
+
         model = (
             self._evaluate_model(precalc_fluxes=precalc_fluxes)
             * self._observed_spectrum.exposure
         )
         return self._nuisance_parameter.value * model
 
-    def _evaluate_model(self, precalc_fluxes):
-        # fold one source after the other and update the response
+    def _evaluate_model(self, precalc_fluxes=None):
+
         if 0 in self._drm_cache:
             if self._drm_cache[0] is None:
                 self._response.set_location(*self.positions[0])
@@ -165,3 +165,85 @@ class SPIPointingPlugin(DispersionSpectrumLike):
             # tstart=datetime.strptime(time_start, "%y%m%d %H%M%S"),
         )
         return cls(name=f"SPIID{pointing_number}det{det}", data=bsp)
+
+    def _differential_flux(self, energies, likelihood_model=None):
+        # will have to temp fix this while not available in 3ML
+
+        if likelihood_model is None:
+            likelihood_model = self._like_model
+        if self._source_name is None:
+            if not hasattr(self, "_n_sources"):
+                self._n_sources = likelihood_model.get_number_of_point_sources()
+            if not hasattr(self, "_positions"):
+                self._positions = np.empty((self._n_sources, 2), dtype=float)
+
+            fluxes = np.empty((self._n_sources, len(energies)), dtype=float)
+
+            for i in range(self._n_sources):
+                fluxes[i] = likelihood_model.get_point_source_fluxes(
+                    i, energies, tag=self._tag, stokes=self._stokes
+                )
+                self._positions[i] = np.array(
+                    likelihood_model.get_point_source_position(i)
+                )
+
+            return fluxes
+
+        else:
+            if not hasattr(self, "_n_sources"):
+                self._n_sources = 1
+
+            fluxes = np.empty((1, len(energies)), dtype=float)
+            if not hasattr(self, "_positions"):
+                self._positions = np.empty((self._n_sources, 2), dtype=float)
+
+            fluxes[0] = likelihood_model.sources[self._source_name](
+                energies, tag=self._tag, stokes=self._stokes
+            )
+            self._positions[0] = np.array(likelihood_model.get_point_source_position(0))
+
+            return fluxes
+
+    def _integral_flux(self, *args, **kwargs):
+
+        method = self._model_integrate_method
+
+        if self._has_contiguous_energies:
+            e_edges = np.asarray(self._predefined_energies)
+            e_lo = e_edges[:-1]
+            e_hi = e_edges[1:]
+        else:
+            e_lo = np.asarray(args[0])
+            e_hi = np.asarray(args[1])
+
+        widths = e_hi - e_lo
+
+        if method == "riemann":
+            e_mid = 0.5 * (e_lo + e_hi)
+            return self._differential_flux(e_mid) * widths
+
+        elif method in ("trapz", "simpson"):
+
+            if self._has_contiguous_energies:
+                fluxes = self._differential_flux(e_edges)
+                f_lo = fluxes[..., :-1]
+                f_hi = fluxes[..., 1:]
+            else:
+                f_lo = self._differential_flux(e_lo)
+                f_hi = self._differential_flux(e_hi)
+
+            if method == "trapz":
+                return 0.5 * (f_lo + f_hi) * widths
+
+            elif method == "simpson":
+                e_mid = 0.5 * (e_lo + e_hi)
+                f_mid = self._differential_flux(e_mid)
+
+                return (f_lo + 4.0 * f_mid + f_hi) * widths / 6.0
+
+        else:
+            raise ValueError(f"Unknown integration method: {method}")
+
+    @property
+    def integral_flux(self):
+        return self._integral_flux
