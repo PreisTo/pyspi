@@ -1,5 +1,6 @@
 import logging
 import os
+import numpy as np
 
 from astromodels.functions.priors import Cosine_Prior, Uniform_prior
 from threeML import DispersionSpectrumLike
@@ -20,13 +21,13 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         name,
         data,
         background=None,
-        free_position=False,
         verbose=True,
-        use_cache=False,
+        use_cache=True,
         **kwargs,
     ):
-        self._free_position = free_position
         self._use_cache = use_cache
+        self._positions = None
+        self._free_positons = None
 
         assert isinstance(data.response, SPIDRM), "Response is not a SPI response"
         super().__init__(name, data, background, verbose, **kwargs)
@@ -37,20 +38,15 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         ), "Can not use extended sources with pyspi yet"
 
         super().set_model(likelihoodModel)
+        self._free_positions = np.zeros(len(self._like_model.point_sources), dtype=bool)
+        for i, key in enumerate(self._like_model.point_sources):
+            if (
+                self._like_model.point_sources[key].position.ra.free
+                or self._like_model.point_sources[key].position.dec.free
+            ):
+                self._free_positons[i] = True
 
-        if self._free_position:
-            log.info(f"Freeing the position of {self.name} and setting priors")
-
-            for key in self._like_model.point_sources:
-                self._like_model.point_sources[key].position.ra.free = True
-                self._like_model.point_sources[key].position.dec.free = True
-
-                self._like_model.point_sources[key].position.ra.prior = Uniform_prior(
-                    lower_bound=0.0, upper_bound=360
-                )
-                self._like_model.point_sources[key].position.dec.prior = Cosine_Prior(
-                    lower_bound=-90.0, upper_bound=90
-                )
+        self._drm_cache = {i: None for i in np.argwhere(self._free_positons)}
 
     def get_log_like(self):
         raise RuntimeError("You must not use singular SPI pointings")
@@ -66,19 +62,36 @@ class SPIPointingPlugin(DispersionSpectrumLike):
     def get_model(self, precalc_fluxes):
         # precalc must never be empty ... not implemented currently
         # needs to be calculated in the DispersionSpectrumSetLike
-
-        return super().get_model(precalc_fluxes)
+        # no rebinner currently
+        model = (
+            self._evaluate_model(precalc_fluxes=precalc_fluxes)
+            * self._observed_spectrum.exposure
+        )
+        return self._nuisance_parameter.value * model
 
     def _evaluate_model(self, precalc_fluxes):
         # fold one source after the other and update the response
-        self._response.set_location(*self.positions[0])
-        res = self._response.convolve(precalc_fluxes=precalc_fluxes)
+        if 0 in self._drm_cache:
+            if self._drm_cache[0] is None:
+                self._response.set_location(*self.positions[0])
+                self._drm_cache[0] = self._response.matrix.copy()
+            else:
+                self._response.replace_matrix(self._drm_cache[0])
+
+        else:
+            self._response.set_location(*self.positions[0])
+        res = self._response.convolve(precalc_fluxes=precalc_fluxes[0])
 
         for i in range(len(precalc_fluxes) - 1):
-            self._response.set_location(*self.positions[i + 1])
-
+            if i + 1 in self._drm_cache:
+                if self._drm_cache[i + 1] is None:
+                    self._response.set_location(*self.positions[i + 1])
+                    self._drm_cache[i + 1] = self._response.matrix.copy()
+                else:
+                    self._response.replace_matrix(self._drm_cache[i + 1])
+            else:
+                self._response.set_location(*self.positions[i + 1])
             res += self._response.convolve(precalc_fluxes=precalc_fluxes[i + 1])
-
         return res
 
     def rebin_on_source(self, *args, **kwargs):
