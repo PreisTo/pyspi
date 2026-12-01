@@ -265,14 +265,15 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
             likelihood_model = self._like_model
         if self._source_name is None:
             if not hasattr(self, "_n_sources"):
-                self._n_sources_ = likelihood_model.get_number_of_point_sources()
+                self._n_sources = likelihood_model.get_number_of_point_sources()
             if not hasattr(self, "_positions"):
-                self._positions = np.empty((self._n_sources_, 2), dtype=float)
+                self._positions = np.empty((self._n_sources, 2), dtype=float)
+                for b in self._binned_spec_with_disp_list:
+                    b.positions = self._positions
 
-            fluxes = np.empty((self._n_sources_, len(energies)), dtype=float)
-            self._positions = np.empty((self._n_sources_, 2), dtype=float)
+            fluxes = np.empty((self._n_sources, len(energies)), dtype=float)
 
-            for i in range(self._n_sources_):
+            for i in range(self._n_sources):
                 fluxes[i] = likelihood_model.get_point_source_fluxes(
                     i, energies, tag=self._tag, stokes=self._stokes
                 )
@@ -288,12 +289,14 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
 
             fluxes = np.empty((1, len(energies)), dtype=float)
             if not hasattr(self, "_positions"):
-                self._positions = np.empty((self._n_sources_, 2), dtype=float)
+                self._positions = np.empty((self._n_sources, 2), dtype=float)
+                for b in self._binned_spec_with_disp_list:
+                    b.positions = self._positions
 
             fluxes[0] = likelihood_model.sources[self._source_name](
                 energies, tag=self._tag, stokes=self._stokes
             )
-            self._positions[0] = np.array(likelihood_model.get_point_source_position(i))
+            self._positions[0] = np.array(likelihood_model.get_point_source_position(0))
 
             return fluxes
 
