@@ -58,9 +58,6 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         self._positions = positions
 
     def get_model(self, precalc_fluxes=None):
-        if precalc_fluxes is None:
-            precalc_fluxes = self._integral_flux()
-
         model = (
             self._evaluate_model(precalc_fluxes=precalc_fluxes)
             * self._observed_spectrum.exposure
@@ -68,6 +65,9 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         return self._nuisance_parameter.value * model
 
     def _evaluate_model(self, precalc_fluxes=None):
+        if precalc_fluxes is None:
+            precalc_fluxes = self._integral_flux()
+        assert precalc_fluxes is not None
 
         if 0 in self._drm_cache:
             if self._drm_cache[0] is None:
