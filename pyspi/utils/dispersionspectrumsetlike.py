@@ -6,14 +6,6 @@ from functools import reduce
 import numpy as np
 from threeML.io.plotting.data_residual_plot import ResidualPlot
 from threeML.plugins.DispersionSpectrumLike import DispersionSpectrumLike
-from threeML.utils.spectrum.integration_functions import (
-    riemann_integral_edges,
-    riemann_integral_values,
-    simpson_integral_edges,
-    simpson_integral_values,
-    trapz_integral_edges,
-    trapz_integral_values,
-)
 
 from pyspi.utils.cluster_fit_core import extract_pointing_info
 from pyspi.utils.livedets import get_live_dets_pointing
@@ -179,7 +171,6 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
         y_label = "Observed rate\n(counts s$^{-1}$ keV$^{-1}$)"
         for i, d in enumerate(self._binned_spec_with_disp_dict.keys()):
             for j, p in enumerate(self._binned_spec_with_disp_dict[d].keys()):
-
                 # get the current plugin
                 cp = self._binned_spec_with_disp_dict[d][p]
                 # set the background counts
@@ -319,7 +310,6 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
             return self._differential_flux(e_mid) * widths
 
         elif method in ("trapz", "simpson"):
-
             if self._has_contiguous_energies:
                 fluxes = self._differential_flux(e_edges)
                 f_lo = fluxes[..., :-1]

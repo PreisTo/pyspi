@@ -191,9 +191,9 @@ def extract_pointing_info(path, p_id, energy_bins=None):
         if energy_bins is None:
             energy_bins = np.geomspace(20, 600, 43)
 
-        assert (
-            energy_bins is not None
-        ), "When not using spimodfit data you need to provide the energy_bins"
+        assert energy_bins is not None, (
+            "When not using spimodfit data you need to provide the energy_bins"
+        )
 
         t1 = at.Time(tstart + 2451544.5, format="jd").datetime
         time_start = datetime.strftime(t1, "%y%m%d %H%M%S")

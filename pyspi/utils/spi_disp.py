@@ -1,8 +1,7 @@
 import logging
 import os
-import numpy as np
 
-from astromodels.functions.priors import Cosine_Prior, Uniform_prior
+import numpy as np
 from threeML import DispersionSpectrumLike
 from threeML.utils.spectrum.binned_spectrum import BinnedSpectrumWithDispersion
 
@@ -31,9 +30,9 @@ class SPIPointingPlugin(DispersionSpectrumLike):
         super().__init__(name, data, background, verbose, **kwargs)
 
     def set_model(self, likelihoodModel):
-        assert (
-            len(likelihoodModel.extended_sources) == 0
-        ), "Can not use extended sources with pyspi yet"
+        assert len(likelihoodModel.extended_sources) == 0, (
+            "Can not use extended sources with pyspi yet"
+        )
 
         super().set_model(likelihoodModel)
         self._free_positions = np.zeros(len(self._like_model.point_sources), dtype=bool)
@@ -223,7 +222,6 @@ class SPIPointingPlugin(DispersionSpectrumLike):
             return self._differential_flux(e_mid) * widths
 
         elif method in ("trapz", "simpson"):
-
             if self._has_contiguous_energies:
                 fluxes = self._differential_flux(e_edges)
                 f_lo = fluxes[..., :-1]

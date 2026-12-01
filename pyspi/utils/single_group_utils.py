@@ -21,7 +21,6 @@ def b_maxL(source_counts, t, C, sum_t):
     hi = 1.0
 
     for _ in range(64):
-
         f = -sum_t
 
         for p in range(n_p):
@@ -36,12 +35,10 @@ def b_maxL(source_counts, t, C, sum_t):
     b = 0.5 * (lo + hi)
 
     for _ in range(30):
-
         f = -sum_t
         df = 0.0
 
         for p in range(n_p):
-
             tp = t[p]
             cp = C[p]
 
@@ -83,7 +80,6 @@ def logLcore(source_counts, t_elapsed, counts, lgamma, b_rate):
     logL = 0.0
 
     for d in range(n_dets):
-
         t = t_elapsed[d]
 
         # Only calculate this once per detector
@@ -92,7 +88,6 @@ def logLcore(source_counts, t_elapsed, counts, lgamma, b_rate):
             sum_t += t[p]
 
         for e in range(n_bins):
-
             m = source_counts[d, e]
             C = counts[d, e]
 
@@ -102,7 +97,6 @@ def logLcore(source_counts, t_elapsed, counts, lgamma, b_rate):
             local_logL = 0.0
 
             for p in range(n_p):
-
                 expected = m[p] + t[p] * b
 
                 local_logL -= expected
