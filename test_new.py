@@ -1,29 +1,32 @@
+import cProfile
+import io
+import pstats
 import time
-import numpy as np
-from astropy.coordinates import SkyCoord
+from datetime import datetime
+from pstats import SortKey
+
 import astropy.units as u
+import numpy as np
 from astromodels import (
-    Powerlaw,
-    PointSource,
-    Model,
     Log_uniform_prior,
+    Model,
+    PointSource,
+    Powerlaw,
     Uniform_prior,
 )
+from astropy.coordinates import SkyCoord
+from astropy.time import Time
+from mpi4py import MPI
 from threeML import (
-    DataList,
     BayesianAnalysis,
+    DataList,
     display_spectrum_model_counts,
     plot_spectra,
 )
+
+from pyspi.clustering.pointing import PointingClusters
 from pyspi.utils.dispersionspectrumsetlike import DispersionSpectrumSetLike
 from pyspi.utils.query import SelectData
-from pyspi.clustering.pointing import PointingClusters
-from datetime import datetime
-from astropy.time import Time
-
-import cProfile, pstats, io
-from pstats import SortKey
-from mpi4py import MPI
 
 comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
@@ -39,11 +42,11 @@ sd.filter(
     time_range=(Time(start).mjd, Time(stop).mjd),
     min_good_spi=1000,
     radius=10 * u.deg,
-    scw_id_range=(43 * 1e8, 46 * 1e8),  # all scws within rev 43 - 45
+    scw_id_range=(43 * 1e8, 44 * 1e8),  # all scws within rev 43 - 45
 )
-sd.table = sd.table
+sd.table = sd.table[:8]
 pc = PointingClusters(
-    sd, cluster_size_range=(3, 6), cluster_size_preference_threshold=(2.0, 2.0, 2.0)
+    sd, cluster_size_range=(4, 4)  # , cluster_size_preference_threshold=(2.0, 2.0, 2.0)
 )
 if rank == 0:
     print(len(pc.cluster_list), flush=True)
@@ -64,6 +67,16 @@ for c in range(len(cluster_list)):
     data.append(dsp)
 pl = Powerlaw()
 ps = PointSource("test", ra=target.ra.deg, dec=target.dec.deg, spectral_shape=pl)
+# ps.position.ra.free = True
+# ps.position.dec.free = True
+# ps.position.ra.prior = Uniform_prior(
+#     lower_bound=target.ra.deg - 10, upper_bound=target.ra.deg + 10
+# )
+# ps.position.dec.prior = Uniform_prior(
+#     lower_bound=target.dec.deg - 4, upper_bound=target.dec.deg + 4
+# )
+
+
 model = Model(ps)
 pl.piv.value = 100
 
@@ -74,7 +87,7 @@ pl.K.set_uninformative_prior(Log_uniform_prior)
 
 
 ba = BayesianAnalysis(model, DataList(*data))
-ba.set_sampler("multinest")
+ba.set_sampler("ultranest")
 ba.sampler.setup()
 comm.Barrier()
 pr = cProfile.Profile()
