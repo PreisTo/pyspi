@@ -12,7 +12,6 @@ from astromodels import (
 )
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
-from mpi4py import MPI
 from threeML import (
     BayesianAnalysis,
     DataList,
@@ -21,12 +20,9 @@ from threeML import (
 )
 
 from pyspi.clustering.pointing import PointingClusters
-from pyspi.utils.dispersionspectrumsetlike import DispersionSpectrumSetLike
+from pyspi.spi_cluster_like import SPIClusterLike
 from pyspi.utils.query import SelectData
-
-comm = MPI.COMM_WORLD
-rank = comm.Get_rank()
-size = comm.Get_size()
+rank = 0
 
 target = SkyCoord.from_name("Crab")
 pulsar = SkyCoord.from_name("1A0535+262")
@@ -55,7 +51,7 @@ if rank == 0:
 data = []
 cluster_list = pc.cluster_list
 for c in range(len(cluster_list)):
-    dsp = DispersionSpectrumSetLike.from_pointing_list(
+    dsp = SPIClusterLike.from_pointing_list(
         str(cluster_list[c]),
         cluster_list[c],
         np.geomspace(20, 600, 41),
@@ -94,7 +90,6 @@ pl2.K.set_uninformative_prior(Log_uniform_prior)
 ba = BayesianAnalysis(model, DataList(*data))
 ba.set_sampler("ultranest")
 ba.sampler.setup()
-comm.Barrier()
 ba.sample()
 if rank == 0:
     print(ba.results)
