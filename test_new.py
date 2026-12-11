@@ -22,6 +22,7 @@ from threeML import (
 from pyspi.clustering.pointing import PointingClusters
 from pyspi.spi_cluster_like import SPIClusterLike
 from pyspi.utils.query import SelectData
+
 rank = 0
 
 target = SkyCoord.from_name("Crab")
@@ -37,12 +38,12 @@ sd.filter(
     radius=10 * u.deg,
     scw_id_range=(43 * 1e8, 44 * 1e8),
 )
-sd.table = sd.table[:8]
+sd.table = sd.table
 
 time.sleep(rank * 5)
 pc = PointingClusters(
     sd,
-    cluster_size_range=(4, 4),  # , cluster_size_preference_threshold=(2.0, 2.0, 2.0)
+    cluster_size_range=(4, 4),
 )
 if rank == 0:
     print(len(pc.cluster_list), flush=True)
