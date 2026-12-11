@@ -91,10 +91,6 @@ class SPIClusterLike(DispersionSpectrumLike):
         for i in range(flat.size):
             self._lgammas -= math.lgamma(flat[i] + 1.0)
 
-        # set something not None here so we can use the full _construct_counts_arrays
-        for b in self._binned_spec_with_disp_list:
-            b._background_noise_model = "poisson"
-
         self._last_b_rate = np.empty(
             (self._len_dets, self._len_echans), dtype=np.float64
         )
@@ -163,36 +159,33 @@ class SPIClusterLike(DispersionSpectrumLike):
     def display_model(self, *args, **kwargs):
         residual_plot = ResidualPlot(**kwargs)
 
-        x = self._ebounds[:-1] + np.diff(self._ebounds) / 2
-        y = np.zeros_like(x)
-        y_exp = np.zeros_like(x)
+        # Use the same multi-source predictions and background fit as the likelihood.
+        source_counts = self.get_model()
+        background_rate = np.empty_like(self._last_b_rate)
+        logLcore(
+            source_counts,
+            self._t_elapsed,
+            self._counts,
+            self._lgammas,
+            background_rate,
+        )
 
+        exposure = self._t_elapsed[:, None, :]
+        width = np.diff(self._ebounds)
+        x = self._ebounds[:-1] + width / 2
+        y = (self._counts / exposure - background_rate[:, :, None]).sum(
+            axis=(0, 2)
+        ) / width
+        y_exp = (source_counts / exposure).sum(axis=(0, 2)) / width
+        yerr = np.sqrt((self._counts / exposure**2).sum(axis=(0, 2))) / width
         y_label = "Observed rate\n(counts s$^{-1}$ keV$^{-1}$)"
-        for i, d in enumerate(self._binned_spec_with_disp_dict.keys()):
-            for j, p in enumerate(self._binned_spec_with_disp_dict[d].keys()):
-                # get the current plugin
-                cp = self._binned_spec_with_disp_dict[d][p]
-                # set the background counts
-                cp._background_counts = (
-                    self._last_b_rate[i] * cp.observed_spectrum.exposure
-                )
-
-                rebinned_quantities = cp._construct_counts_arrays(min_rate=1e-99)
-                weighted_data = (
-                    rebinned_quantities["new_observed_rate"] - self._last_b_rate[i]
-                ) / rebinned_quantities["new_chan_width"]
-                y += weighted_data
-                y_exp += (
-                    rebinned_quantities["expected_model_rate"]
-                    / rebinned_quantities["chan_width"]
-                )
 
         residual_plot.add_data(
             x,
             y / self._len_pointings,
             residuals=(y - y_exp) / y_exp,
-            yerr=np.sqrt(y) / self._len_pointings,
-            xerr=np.diff(self._ebounds) / 2,
+            yerr=yerr / self._len_pointings,
+            xerr=width / 2,
             label=self._name,
         )
 
