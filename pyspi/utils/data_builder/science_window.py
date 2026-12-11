@@ -87,8 +87,8 @@ class SPIPointingSpectrum(_ScienceWindowFiles):
             self._read_spimodfit(revolution_dir)
             if ebounds is not None and not np.array_equal(ebounds, self.ebounds):
                 log.info(
-                    "%s: using native SPIMODFIT energy boundaries instead of the requested grid",
-                    self._pointing_id,
+                    f"{self._pointing_id}: using native SPIMODFIT energy boundaries ",
+                    "instead of the requested grid",
                 )
             return
 
