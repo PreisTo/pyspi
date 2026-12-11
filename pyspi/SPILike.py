@@ -1,4 +1,5 @@
 import collections
+from typing import Optional
 
 import numpy as np
 from astromodels import Model, Parameter
@@ -198,9 +199,9 @@ class SPILikeGRB(DispersionSpectrumLike):
 
         self._free_position = free_position
 
-        assert isinstance(observation.response, SPIDRM), (
-            "The response associated with the observation is not a SPIDRM"
-        )
+        assert isinstance(
+            observation.response, SPIDRM
+        ), "The response associated with the observation is not a SPIDRM"
 
         super().__init__(name, observation, background, verbose, **kwargs)
 
@@ -312,7 +313,7 @@ class SPILikeGRB(DispersionSpectrumLike):
 
         return super().get_model(precalc_fluxes=precalc_fluxes)
 
-    def _evaluate_model(self, precalc_fluxes: np.array | None = None) -> np.ndarray:
+    def _evaluate_model(self, precalc_fluxes: Optional[np.array] = None) -> np.ndarray:
         """
         evaluates the full model over all channels
         :return:
