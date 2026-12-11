@@ -211,14 +211,20 @@ class DispersionSpectrumSetLike(DispersionSpectrumLike):
         cls, name, pointing_list, energy_bins, mc_energies, dets=None, pointing_pos=None
     ):
 
-        # TODO: make sure the energy bins are the same for all the plugins
-
         dets = [get_live_dets_pointing(p, event_types="single") for p in pointing_list]
 
         common_dets = reduce(np.intersect1d, dets)
+        reference_ebounds = None
         bs_dict = {}
         for pointing in pointing_list:
             spectrum = SPIPointingSpectrum(pointing, energy_bins)
+            if reference_ebounds is None:
+                reference_ebounds = spectrum.ebounds
+            elif not np.array_equal(spectrum.ebounds, reference_ebounds):
+                raise ValueError(
+                    f"{name}: pointing {pointing} has different reconstructed energy "
+                    "boundaries from the first pointing in the set"
+                )
             for d in common_dets:
                 bs_dict.setdefault(str(d), {})[pointing] = SPIPointingPlugin.from_data(
                     spectrum.time_start,

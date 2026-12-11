@@ -52,6 +52,14 @@ export PYSPI_PACKAGE_DATA=/path/to/internal/data
 
 You should add these two line to your bashrc (or similar) file to automatically set this variable in every new terminal.
 
+For clustered spectra, optionally set `SPIMODFIT_DATA` to a directory containing
+one `XXXX_std` subdirectory per revolution (for example, `0043_std`). Each
+subdirectory holds `pointing.fits`, `dead_time.fits`, `energy_boundaries.fits`,
+and `evts_det_spec.fits` for all pointings in that revolution. PySPI uses the
+preprocessed counts, livetimes, and reconstructed energy boundaries as supplied,
+without rebinning or downloading raw events for spectrum extraction. Response
+generation retains its existing data requirements.
+
 Now we are ready to go.
 
 ## Features

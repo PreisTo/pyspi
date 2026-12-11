@@ -77,22 +77,40 @@ class SPIPointingSpectrum(_ScienceWindowFiles):
 
     def __init__(self, pointing_id, ebounds=None):
         self._pointing_id = str(pointing_id)
-        if os.path.isfile(self._get_pointing_data_path("pointing.fits")):
-            self._read_spimodfit()
+        spimodfit_root = os.environ.get("SPIMODFIT_DATA")
+        if spimodfit_root is not None:
+            if not spimodfit_root:
+                raise ValueError("SPIMODFIT_DATA must point to a data directory")
+            revolution_dir = os.path.join(
+                spimodfit_root, f"{self._pointing_id[:4]}_std"
+            )
+            self._read_spimodfit(revolution_dir)
+            if ebounds is not None and not np.array_equal(ebounds, self.ebounds):
+                log.info(
+                    "%s: using native SPIMODFIT energy boundaries instead of the requested grid",
+                    self._pointing_id,
+                )
+            return
+
+        pointing_file = self._get_pointing_data_path("pointing.fits")
+        if os.path.isfile(pointing_file):
+            self._read_spimodfit(os.path.dirname(pointing_file))
         else:
             self.ebounds = np.geomspace(20, 600, 43) if ebounds is None else ebounds
             self._read_events()
 
-    def _read_spimodfit(self):
-        pointing = fits.getdata(self._get_pointing_data_path("pointing.fits"), 1)
-        indices = np.flatnonzero(pointing["PTID_ISOC"] == self._pointing_id[:8])
-        if not len(indices):
-            raise KeyError(f"{self._pointing_id} not found")
+    def _read_spimodfit(self, directory):
+        pointing_file = os.path.join(directory, "pointing.fits")
+        pointing = fits.getdata(pointing_file, 1)
+        pointing_ids = np.char.strip(np.asarray(pointing["PTID_ISOC"], dtype=str))
+        indices = np.flatnonzero(pointing_ids == self._pointing_id[:8])
+        if not indices.size:
+            raise KeyError(f"{self._pointing_id} not found in {pointing_file}")
 
         rows = indices[:, None] * 85 + np.arange(19)
-        deadtime = fits.getdata(self._get_pointing_data_path("dead_time.fits"), 1)
-        bounds = fits.getdata(self._get_pointing_data_path("energy_boundaries.fits"), 1)
-        spectra = fits.getdata(self._get_pointing_data_path("evts_det_spec.fits"), 1)
+        deadtime = fits.getdata(os.path.join(directory, "dead_time.fits"), 1)
+        bounds = fits.getdata(os.path.join(directory, "energy_boundaries.fits"), 1)
+        spectra = fits.getdata(os.path.join(directory, "evts_det_spec.fits"), 1)
         self.time_start = Time(pointing["TSTART"][indices[-1]] + 51544, format="mjd")
         self.ebounds = np.append(bounds["E_MIN"], bounds["E_MAX"][-1])
         self.livetimes = deadtime["LIVETIME"][rows].sum(axis=0, dtype=float)
