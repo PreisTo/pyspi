@@ -6,15 +6,15 @@ import numpy as np
 from threeML.io.plotting.data_residual_plot import ResidualPlot
 from threeML.plugins.DispersionSpectrumLike import DispersionSpectrumLike
 
+from pyspi.utils.cluster_fit_core import logLcore
 from pyspi.utils.data_builder.science_window import SPIPointingSpectrum
 from pyspi.utils.livedets import get_live_dets_pointing
-from pyspi.utils.single_group_utils import logLcore
 from pyspi.utils.spi_disp import SPIPointingPlugin
 
 log = logging.getLogger(__name__)
 
 
-class DispersionSpectrumSetLike(DispersionSpectrumLike):
+class SPIClusterLike(DispersionSpectrumLike):
     """
     3ML plugin that holds multiple SPIPointingPlugins
 
